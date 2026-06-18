@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WonkUp - Lienzo de Propuesta de Valor</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- html2pdf para descargas limpias en PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    
+    <script>
+        // Convertidor de seguridad para evitar fallos de CORS en el PDF
+        function convertImageToDataURL(imgElement) {
+            if (imgElement.src.startsWith('data:')) return;
+            const canvas = document.createElement('canvas');
+            canvas.width = imgElement.naturalWidth;
+            canvas.height = imgElement.naturalHeight;
+            const ctx = canvas.getContext('2d');
+            try {
+                ctx.drawImage(imgElement, 0, 0);
+                imgElement.src = canvas.toDataURL('image/png');
+                imgElement.removeAttribute('crossorigin');
+            } catch (e) {
+                console.warn("Se activará el respaldo de texto para el logo en PDF:", e);
+            }
+        }
+
+        // Manejo ultra seguro de logos rotos o no encontrados
+        function handleImageError(imgElement, fallbackId) {
+            imgElement.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+            imgElement.classList.add('hidden');
+            const fallback = document.getElementById(fallbackId);
+            if (fallback) fallback.classList.remove('hidden');
+        }
+
+        // Mostrar texto de respaldo si el logo principal falla
+        function showTextLogoFallback() {
+            handleImageError(document.getElementById('header-logo'), 'text-logo-fallback');
+        }
+    </script>
+    
+    <style>
+        :root {
+            --wonkup-cielo: #50a8f3;
+            --wonkup-amarillo: #f1c22d;
+        }
+        body { font-family: 'Inter', sans-serif; }
+        
+        /* Contenedor del lienzo para mantener el formato horizontal en pantallas grandes */
+        .canvas-container {
+            min-width: 1100px;
+        }
+
+        /* Estilo base de los bloques del lienzo */
+        .canvas-block {
+            display: flex;
+            flex-direction: column;
+            background-color: #ffffff;
+            border: 2px solid #cbd5e1;
+            padding: 0.75rem;
+            position: relative;
+            transition: background-color 0.2s ease, border-color 0.2s ease;
+        }
+
+        /* Destacar bloque contenedor al arrastrar sobre él */
+        .canvas-block.dragover {
+            border-color: #50a8f3 !important;
+            background-color: rgba(80, 168, 243, 0.05) !important;
+        }
+        
+        /* Encabezados de los bloques */
+        .block-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 0.5rem;
+            border-bottom: 1px solid #f1f5f9;
+            padding-bottom: 0.25rem;
+        }
+
+        /* Estilo para las notas adhesivas (Post-its) */
+        .post-it {
+            color: #334155;
+            box-shadow: 2px 3px 6px rgba(0,0,0,0.12);
+            padding: 0.75rem;
+            margin-bottom: 0.5rem;
+            font-size: 0.85rem;
+            line-height: 1.3;
+            border-bottom-right-radius: 12px;
+            position: relative;
+            animation: fadeIn 0.2s ease-in-out;
+            word-wrap: break-word;
+            padding-right: 2.2rem; /* Espacio para los botones de editar/borrar */
+            cursor: grab;
+        }
+        .post-it:active {
+            cursor: grabbing;
+            opacity: 0.8;
+        }
+        
+        /* Efecto de doblez en la esquina del post-it */
+        .post-it::after {
+            content: "";
+            position: absolute;
+            bottom: 0;
+            right: 0;
+            border-width: 8px 8px 0 0;
+            border-style: solid;
+            border-color: rgba(0,0,0,0.15) #ffffff #ffffff rgba(0,0,0,0.15);
+            box-shadow: -1px -1px 2px rgba(0,0,0,0.05);
+            border-bottom-right-radius: 2px;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: scale(0.95); }
+            to { opacity: 1; transform: scale(1); }
+        }
+
+        /* Ocultar botones e inputs al exportar a PDF */
+        .exporting .no-print, 
+        .exporting .add-note-btn,
+        .exporting .group-hover\:opacity-100,
+        .exporting [onclick*="editPostIt"],
+        .exporting [onclick*="remove"],
+        .exporting [class*="group/info"] {
+            display: none !important;
+        }
+        .exporting .canvas-block {
+            border-color: #cbd5e1;
+        }
+
+        /* ESTILOS EXCLUSIVOS PARA QUE LAS NOTAS SE VEAN PERFECTAS EN EL PDF */
+        .exporting .post-it {
+            box-shadow: none !important;
+            border: 1.5px solid rgba(0, 0, 0, 0.15) !important;
+            color: #0f172a !important;
+            font-weight: 600 !important;
+        }
+
+        .exporting .post-it::after {
+            display: none !important;
+        }
+
+        /* Sobrescribir colores de fondo con versiones más intensas y opacas en la exportación */
+        .exporting .bg-yellow-200 { background-color: #fde047 !important; }
+        .exporting .bg-blue-200 { background-color: #93c5fd !important; }
+        .exporting .bg-green-200 { background-color: #86efac !important; }
+        .exporting .bg-pink-200 { background-color: #f9a8d4 !important; }
+        .exporting .bg-indigo-200 { background-color: #a5b4fc !important; }
+
+        /* BLINDAJE DE TIPOGRAFÍA CONTRA ERRORES DE HTML2CANVAS */
+        .exporting h1,
+        .exporting h2,
+        .exporting h3,
+        .exporting span,
+        .exporting div {
+            letter-spacing: normal !important;
+            word-spacing: normal !important;
+            text-transform: none !important;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 h-screen flex flex-col overflow-hidden">
+
+    <!-- BARRA SUPERIOR (No se imprime) -->
+    <header class="bg-white shadow-md px-6 py-4 flex justify-between items-center z-50 flex-shrink-0 no-print">
+        <div class="flex items-center gap-3">
+            <img id="header-logo" crossorigin="anonymous" src="logo_wonkup.png" onload="convertImageToDataURL(this)" alt="WonkUp" class="h-11 w-auto object-contain" onerror="showTextLogoFallback()">
+            
+            <!-- Logo en texto de respaldo -->
+            <div id="text-logo-fallback" class="hidden flex items-center gap-2">
+                <div class="bg-[#f1c22d] text-slate-900 px-2 py-1 rounded font-black text-sm">W</div>
+                <h1 class="text-xl font-black text-[#50a8f3]">WONK<span class="text-[#f1c22d]">UP</span></h1>
+            </div>
+        </div>
+        <div class="flex gap-3">
+            <button onclick="exportToPDF()" class="bg-[#50a8f3] hover:bg-[#3ca0f0] text-white font-semibold py-2.5 px-5 rounded-lg shadow-md transition-colors flex items-center gap-2">
+                <i class="fas fa-file-pdf"></i> Descargar PDF
+            </button>
+        </div>
+    </header>
+
+    <!-- ÁREA DE TRABAJO (Scrollable) -->
+    <main class="flex-grow overflow-auto p-4 lg:p-8 bg-slate-200/50 flex justify-center items-start">
+        
+        <!-- LIENZO DEL PDF -->
+        <div id="pdf-canvas" class="bg-white shadow-2xl p-6 canvas-container flex flex-col gap-6">
+            
+            <!-- Cabecera del Documento (Nativo en Mayúsculas contra errores de renderizado de fuentes) -->
+            <div class="flex justify-between items-center border-b-2 border-slate-200 pb-4">
+                <!-- Título alineado a la izquierda -->
+                <div class="text-left flex flex-col justify-center min-w-[200px]">
+                    <div class="text-lg md:text-xl font-black text-[#50a8f3] leading-none whitespace-nowrap">PROPUESTA DE</div>
+                    <div class="text-lg md:text-xl font-black text-[#f1c22d] leading-none mt-1 whitespace-nowrap">VALOR</div>
+                </div>
+
+                <!-- Inputs Centrales Ampliados -->
+                <div class="flex flex-col sm:flex-row gap-6 w-full lg:flex-grow justify-center items-center px-4">
+                    <div class="w-full max-w-xs text-center font-semibold">
+                        <label class="block text-[11px] font-extrabold text-[#50a8f3] uppercase tracking-wider mb-1"><i class="fas fa-lightbulb mr-1"></i> IDEA:</label>
+                        <input type="text" class="w-full border-b-2 border-slate-200 bg-slate-50/50 p-2 text-sm rounded outline-none focus:border-[#50a8f3] text-center font-semibold text-slate-700 transition-all focus:bg-white" placeholder="Ej: Plataforma de tutorías...">
+                    </div>
+                    <div class="w-full max-w-md text-center font-semibold">
+                        <label class="block text-[11px] font-extrabold text-[#f1c22d] uppercase tracking-wider mb-1"><i class="fas fa-users mr-1"></i> TEAM:</label>
+                        <input type="text" class="w-full border-b-2 border-slate-200 bg-slate-50/50 p-2 text-sm rounded outline-none focus:border-[#f1c22d] text-center font-semibold text-slate-700 transition-all focus:bg-white" placeholder="Escribe los nombres...">
+                    </div>
+                </div>
+
+                <!-- Cabecera derecha con logo para el PDF -->
+                <div class="flex flex-col items-center lg:items-end lg:w-1/5 flex-shrink-0">
+                    <img id="pdf-logo" crossorigin="anonymous" src="logo_wonkup.png" onload="convertImageToDataURL(this)" alt="WonkUp" class="h-9 w-auto object-contain" onerror="handleImageError(this, 'pdf-text-logo')">
+                    <div id="pdf-text-logo" class="hidden text-right">
+                        <span class="text-xs font-black text-[#50a8f3]">WONKUP</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- GEOMETRÍA DEL LIENZO (2 Columnas Principales) -->
+            <div class="grid grid-cols-2 gap-8 flex-grow">
+                
+                <!-- PARTE 1: EL MAPA DE VALOR (Izquierda en Azul Cielo) -->
+                <div class="border-4 border-[#50a8f3]/20 bg-[#50a8f3]/5 rounded-3xl p-4 flex flex-col gap-4">
+                    <div class="flex items-center gap-2 border-b border-[#50a8f3]/20 pb-2">
+                        <!-- Título nativo en mayúsculas sin CSS uppercase para evitar bugs de PDF -->
+                        <h2 class="text-base font-black text-[#3b8fd3]">🎁 EL MAPA DE VALOR</h2>
+                    </div>
+                    
+                    <div class="grid grid-cols-12 gap-3 flex-grow min-h-[500px]">
+                        
+                        <!-- 1.1 Productos y Servicios (Col 1-5, altura completa) -->
+                        <div class="col-span-5 canvas-block border-[#50a8f3]/30 rounded-2xl relative" id="block-productos" ondragover="allowDrop(event)" ondragleave="dragLeave(event)" ondrop="handleDrop(event, 'productos')">
+                            <div class="block-header border-[#50a8f3]/10">
+                                <div>
+                                    <h3 class="font-extrabold text-[#3b8fd3] text-xs flex items-center gap-1">
+                                        <span class="text-base mr-1">💼</span> PRODUCTOS &amp; SERVICIOS
+                                        <div class="relative inline-block group/info text-slate-400 hover:text-[#50a8f3] cursor-help transition-colors">
+                                            <i class="fas fa-circle-info text-[11px]"></i>
+                                            <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/info:block bg-slate-800 text-white text-[11px] rounded-lg p-2.5 shadow-xl z-50 w-60 text-left font-normal leading-normal pointer-events-none whitespace-normal normal-case">
+                                                Lista todos los productos, servicios o características específicas que ofreces. Es la base física, digital o de servicios sobre la cual construyes tu propuesta de valor.
+                                                <div class="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800"></div>
+                                            </div>
+                                        </div>
+                                    </h3>
+                                    <p class="text-[9px] text-slate-500 leading-tight mt-0.5">Qué ofreces (físico, digital, etc.).</p>
+                                </div>
+                                <button onclick="openNoteModal('productos', 'bg-blue-200')" class="add-note-btn text-[#50a8f3] hover:text-[#3ca0f0] transition-colors"><i class="fas fa-plus-circle text-base"></i></button>
+                            </div>
+                            <div class="notes-container flex-grow overflow-y-auto"></div>
+                        </div>
+
+                        <!-- Panel Derecho del Cuadrado (Col 6-12, dividido horizontalmente) -->
+                        <div class="col-span-7 grid grid-rows-2 gap-3">
+                            
+                            <!-- 1.2 Creadores de Alegrías (Fila Superior) -->
+                            <div class="canvas-block border-[#50a8f3]/30 rounded-2xl relative" id="block-creadores" ondragover="allowDrop(event)" ondragleave="dragLeave(event)" ondrop="handleDrop(event, 'creadores')">
+                                <div class="block-header border-[#50a8f3]/10">
+                                    <div>
+                                        <h3 class="font-extrabold text-[#3b8fd3] text-xs flex items-center gap-1">
+                                            <span class="text-base mr-1">📈</span> CREADORES DE ALEGRÍAS
+                                            <div class="relative inline-block group/info text-slate-400 hover:text-[#50a8f3] cursor-help transition-colors">
+                                                <i class="fas fa-circle-info text-[11px]"></i>
+                                                <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/info:block bg-slate-800 text-white text-[11px] rounded-lg p-2.5 shadow-xl z-50 w-60 text-left font-normal leading-normal pointer-events-none whitespace-normal normal-case">
+                                                    Describe cómo tus productos o servicios generan valor, ahorran tiempo, aumentan la eficiencia o producen alegrías concretas esperadas por tu cliente.
+                                                    <div class="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800"></div>
+                                                </div>
+                                            </div>
+                                        </h3>
+                                        <p class="text-[9px] text-slate-500 leading-tight mt-0.5">Cómo tus productos crean beneficios o valor extra.</p>
+                                    </div>
+                                    <button onclick="openNoteModal('creadores', 'bg-blue-200')" class="add-note-btn text-[#50a8f3] hover:text-[#3ca0f0] transition-colors"><i class="fas fa-plus-circle text-base"></i></button>
+                                </div>
+                                <div class="notes-container flex-grow overflow-y-auto"></div>
+                            </div>
+
+                            <!-- 1.3 Aliviadores de Dolores / Frustraciones (Fila Inferior) -->
+                            <div class="canvas-block border-[#50a8f3]/30 rounded-2xl relative" id="block-aliviadores" ondragover="allowDrop(event)" ondragleave="dragLeave(event)" ondrop="handleDrop(event, 'aliviadores')">
+                                <div class="block-header border-[#50a8f3]/10">
+                                    <div>
+                                        <h3 class="font-extrabold text-[#3b8fd3] text-xs flex items-center gap-1">
+                                            <span class="text-base mr-1">💊</span> ALIVIADORES DE DOLORES
+                                            <div class="relative inline-block group/info text-slate-400 hover:text-[#50a8f3] cursor-help transition-colors">
+                                                <i class="fas fa-circle-info text-[11px]"></i>
+                                                <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/info:block bg-slate-800 text-white text-[11px] rounded-lg p-2.5 shadow-xl z-50 w-60 text-left font-normal leading-normal pointer-events-none whitespace-normal normal-case">
+                                                    Explica cómo tu solución elimina o reduce dolores de cabeza, costos, riesgos, ineficiencias o emociones negativas antes, durante o después de que el cliente actúe.
+                                                    <div class="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800"></div>
+                                                </div>
+                                            </div>
+                                        </h3>
+                                        <p class="text-[9px] text-slate-500 leading-tight mt-0.5">Cómo eliminas frustraciones, riesgos o molestias del cliente.</p>
+                                    </div>
+                                    <button onclick="openNoteModal('aliviadores', 'bg-blue-200')" class="add-note-btn text-[#50a8f3] hover:text-[#3ca0f0] transition-colors"><i class="fas fa-plus-circle text-base"></i></button>
+                                </div>
+                                <div class="notes-container flex-grow overflow-y-auto"></div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- PARTE 2: EL PERFIL DEL CLIENTE (Derecha en Amarillo Dorado) -->
+                <div class="border-4 border-[#f1c22d]/20 bg-[#f1c22d]/5 rounded-3xl p-4 flex flex-col gap-4">
+                    <div class="flex items-center gap-2 border-b border-[#f1c22d]/20 pb-2">
+                        <!-- Título nativo en mayúsculas sin CSS uppercase para evitar bugs de PDF -->
+                        <h2 class="text-base font-black text-[#d0a31d]">👤 EL PERFIL DEL CLIENTE</h2>
+                    </div>
+                    
+                    <div class="grid grid-cols-12 gap-3 flex-grow min-h-[500px]">
+                        
+                        <!-- Panel Izquierdo del Círculo (Col 1-7, dividido horizontalmente para Alegrías y Dolores) -->
+                        <div class="col-span-7 grid grid-rows-2 gap-3">
+                            
+                            <!-- 2.1 Alegrías / Ganancias (Fila Superior) -->
+                            <div class="canvas-block border-[#f1c22d]/30 rounded-2xl relative" id="block-alegrias" ondragover="allowDrop(event)" ondragleave="dragLeave(event)" ondrop="handleDrop(event, 'alegrias')">
+                                <div class="block-header border-[#f1c22d]/10">
+                                    <div>
+                                        <h3 class="font-extrabold text-[#d0a31d] text-xs flex items-center gap-1">
+                                            <span class="text-base mr-1">🤗</span> ALEGRÍAS (GAINS)
+                                            <div class="relative inline-block group/info text-slate-400 hover:text-[#f1c22d] cursor-help transition-colors">
+                                                <i class="fas fa-circle-info text-[11px]"></i>
+                                                <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/info:block bg-slate-800 text-white text-[11px] rounded-lg p-2.5 shadow-xl z-50 w-60 text-left font-normal leading-normal pointer-events-none whitespace-normal normal-case">
+                                                    Son los resultados positivos, ahorros o beneficios emocionales, financieros y funcionales que el cliente busca conseguir activamente.
+                                                    <div class="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800"></div>
+                                                </div>
+                                            </div>
+                                        </h3>
+                                        <p class="text-[9px] text-slate-500 leading-tight mt-0.5">Resultados positivos y beneficios concretos que el cliente busca.</p>
+                                    </div>
+                                    <button onclick="openNoteModal('alegrias', 'bg-yellow-200')" class="add-note-btn text-[#f1c22d] hover:text-[#d0a31d] transition-colors"><i class="fas fa-plus-circle text-base"></i></button>
+                                </div>
+                                <div class="notes-container flex-grow overflow-y-auto"></div>
+                            </div>
+
+                            <!-- 2.2 Dolores / Frustraciones (Fila Inferior) -->
+                            <div class="canvas-block border-[#f1c22d]/30 rounded-2xl relative" id="block-dolores" ondragover="allowDrop(event)" ondragleave="dragLeave(event)" ondrop="handleDrop(event, 'dolores')">
+                                <div class="block-header border-[#f1c22d]/10">
+                                    <div>
+                                        <h3 class="font-extrabold text-[#d0a31d] text-xs flex items-center gap-1">
+                                            <span class="text-base mr-1">😕</span> DOLORES (PAINS)
+                                            <div class="relative inline-block group/info text-slate-400 hover:text-[#f1c22d] cursor-help transition-colors">
+                                                <i class="fas fa-circle-info text-[11px]"></i>
+                                                <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/info:block bg-slate-800 text-white text-[11px] rounded-lg p-2.5 shadow-xl z-50 w-60 text-left font-normal leading-normal pointer-events-none whitespace-normal normal-case">
+                                                    Describe los obstáculos, riesgos, costos y situaciones molestas o miedos que molestan o frenan al cliente al intentar cumplir sus tareas.
+                                                    <div class="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800"></div>
+                                                </div>
+                                            </div>
+                                        </h3>
+                                        <p class="text-[9px] text-slate-500 leading-tight mt-0.5">Malos resultados, riesgos o barreras previas a los que se enfrenta.</p>
+                                    </div>
+                                    <button onclick="openNoteModal('dolores', 'bg-yellow-200')" class="add-note-btn text-[#f1c22d] hover:text-[#d0a31d] transition-colors"><i class="fas fa-plus-circle text-base"></i></button>
+                                </div>
+                                <div class="notes-container flex-grow overflow-y-auto"></div>
+                            </div>
+                        </div>
+
+                        <!-- 2.3 Trabajos del Cliente (Col 8-12, altura completa) -->
+                        <div class="col-span-5 canvas-block border-[#f1c22d]/30 rounded-2xl relative" id="block-trabajos" ondragover="allowDrop(event)" ondragleave="dragLeave(event)" ondrop="handleDrop(event, 'trabajos')">
+                            <div class="block-header border-[#f1c22d]/10">
+                                <div>
+                                    <h3 class="font-extrabold text-[#d0a31d] text-xs flex items-center gap-1">
+                                        <span class="text-base mr-1">🗒️</span> TRABAJOS DEL CLIENTE
+                                        <div class="relative inline-block group/info text-slate-400 hover:text-[#f1c22d] cursor-help transition-colors">
+                                            <i class="fas fa-circle-info text-[11px]"></i>
+                                            <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/info:block bg-slate-800 text-white text-[11px] rounded-lg p-2.5 shadow-xl z-50 w-60 text-left font-normal leading-normal pointer-events-none whitespace-normal normal-case">
+                                                Son las tareas cotidianas, necesidades funcionales, sociales, emocionales o de soporte que el cliente está intentando resolver en su contexto.
+                                                <div class="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-slate-800"></div>
+                                            </div>
+                                        </div>
+                                    </h3>
+                                    <p class="text-[9px] text-slate-500 leading-tight mt-0.5">Qué tareas intenta realizar (funcionales, sociales, etc.).</p>
+                                </div>
+                                <button onclick="openNoteModal('trabajos', 'bg-yellow-200')" class="add-note-btn text-[#f1c22d] hover:text-[#d0a31d] transition-colors"><i class="fas fa-plus-circle text-base"></i></button>
+                            </div>
+                            <div class="notes-container flex-grow overflow-y-auto"></div>
+                        </div>
+
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <!-- MODALES DE UI -->
+    
+    <!-- Modal de Mensajes / Errores -->
+    <div id="msg-modal" class="hidden fixed inset-0 z-[110] bg-slate-900/60 flex justify-center items-center backdrop-blur-sm">
+        <div class="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 m-4">
+            <h3 id="msg-title" class="text-xl font-bold text-slate-800 mb-2">Mensaje</h3>
+            <p id="msg-body" class="text-slate-600 mb-6"></p>
+            <div class="flex justify-end">
+                <button onclick="closeModal('msg-modal')" class="bg-[#50a8f3] hover:bg-[#3ca0f0] text-white font-semibold py-2 px-6 rounded transition-colors">Entendido</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Agregar/Editar Nota Manual -->
+    <div id="add-note-modal" class="hidden fixed inset-0 z-[100] bg-slate-900/60 flex justify-center items-center backdrop-blur-sm">
+        <div class="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 m-4 relative">
+            <h3 id="modal-title" class="text-lg font-bold text-slate-800 mb-4">Añadir Nueva Idea</h3>
+            <textarea id="manual-note-input" rows="3" class="w-full border-2 border-slate-200 rounded-lg p-3 text-slate-700 focus:outline-none focus:border-[#50a8f3] mb-4 resize-none" placeholder="Escribe tu idea aquí..."></textarea>
+            
+            <div class="mb-4">
+                <p class="text-xs text-slate-500 mb-2 font-bold uppercase">Color del Post-it</p>
+                <div class="flex gap-2">
+                    <button class="w-6 h-6 rounded-full bg-[#f1c22d]/40 border-2 border-transparent hover:border-slate-400 focus:border-slate-800 color-pick-btn" data-color="bg-yellow-200" title="Amarillo WonkUp"></button>
+                    <button class="w-6 h-6 rounded-full bg-[#50a8f3]/40 border-2 border-transparent hover:border-slate-400 focus:border-slate-800 color-pick-btn" data-color="bg-blue-200" title="Cielo WonkUp"></button>
+                    <button class="w-6 h-6 rounded-full bg-green-200 border-2 border-transparent hover:border-slate-400 focus:border-slate-800 color-pick-btn" data-color="bg-green-200"></button>
+                    <button class="w-6 h-6 rounded-full bg-pink-200 border-2 border-transparent hover:border-slate-400 focus:border-slate-800 color-pick-btn" data-color="bg-pink-200"></button>
+                    <button class="w-6 h-6 rounded-full bg-indigo-200 border-2 border-transparent hover:border-slate-400 focus:border-slate-800 color-pick-btn" data-color="bg-indigo-200"></button>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <button onclick="closeModal('add-note-modal')" class="bg-slate-100 hover:bg-slate-200 text-slate-600 font-semibold py-2 px-4 rounded transition-colors">Cancelar</button>
+                <button id="submit-btn" onclick="submitManualNote()" class="bg-[#50a8f3] hover:bg-[#3ca0f0] text-white font-semibold py-2 px-6 rounded transition-colors">Añadir</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // LÓGICA DE LA APLICACIÓN
+        let currentTargetBlock = null;
+        let selectedColor = 'bg-yellow-200';
+        let editingPostIt = null; // Guardará la referencia si estamos editando un post-it existente
+
+        // Manejo de Drag and Drop (Arrastrar y Soltar)
+        function allowDrop(ev) {
+            ev.preventDefault();
+            ev.currentTarget.classList.add('dragover');
+        }
+
+        function dragLeave(ev) {
+            ev.currentTarget.classList.remove('dragover');
+        }
+
+        function handleDragStart(ev) {
+            ev.dataTransfer.setData("text/plain", ev.target.id);
+        }
+
+        function handleDrop(ev, blockId) {
+            ev.preventDefault();
+            const blockElement = document.getElementById(`block-${blockId}`);
+            if (blockElement) {
+                blockElement.classList.remove('dragover');
+            }
+            const container = document.querySelector(`#block-${blockId} .notes-container`);
+            const noteId = ev.dataTransfer.getData("text/plain");
+            const noteElement = document.getElementById(noteId);
+            
+            if (noteElement && container) {
+                container.appendChild(noteElement);
+            }
+        }
+
+        // Manejo de UI de Modales
+        function showMsg(title, body) {
+            document.getElementById('msg-title').innerText = title;
+            document.getElementById('msg-body').innerText = body;
+            document.getElementById('msg-modal').classList.remove('hidden');
+        }
+
+        function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+        function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+        // Convertidor de imagen a DataURL de seguridad (CORS y offline Proof)
+        function convertImageToDataURL(imgElement) {
+            if (imgElement.src.startsWith('data:')) return;
+            
+            const canvas = document.createElement('canvas');
+            canvas.width = imgElement.naturalWidth;
+            canvas.height = imgElement.naturalHeight;
+            const ctx = canvas.getContext('2d');
+            try {
+                ctx.drawImage(imgElement, 0, 0);
+                const dataURL = canvas.toDataURL('image/png');
+                imgElement.src = dataURL;
+                imgElement.removeAttribute('crossorigin');
+            } catch (e) {
+                console.warn("No se pudo convertir el logo a Data URL. Se usará el respaldo de texto durante la exportación:", e);
+            }
+        }
+
+        // Manejo ultra seguro de logos rotos para evitar que bloqueen el canvas de exportación
+        function handleImageError(imgElement, fallbackId) {
+            imgElement.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+            imgElement.classList.add('hidden');
+            
+            const fallback = document.getElementById(fallbackId);
+            if (fallback) fallback.classList.remove('hidden');
+        }
+
+        function showTextLogoFallback() {
+            handleImageError(document.getElementById('header-logo'), 'text-logo-fallback');
+        }
+
+        // Configurar selección de colores en el modal
+        document.querySelectorAll('.color-pick-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                selectedColor = e.target.getAttribute('data-color');
+                document.querySelectorAll('.color-pick-btn').forEach(b => b.classList.remove('border-slate-800'));
+                e.target.classList.add('border-slate-800');
+            });
+        });
+
+        function selectColorForModal(colorClass) {
+            selectedColor = colorClass;
+            document.querySelectorAll('.color-pick-btn').forEach(b => {
+                if(b.getAttribute('data-color') === colorClass) {
+                    b.classList.add('border-slate-800');
+                } else {
+                    b.classList.remove('border-slate-800');
+                }
+            });
+        }
+
+        // Abrir modal en Modo CREAR
+        function openNoteModal(blockId, defaultColor = 'bg-yellow-200') {
+            currentTargetBlock = blockId;
+            editingPostIt = null; // Resetear modo edición
+            
+            document.getElementById('modal-title').innerText = 'Añadir Nueva Idea';
+            document.getElementById('submit-btn').innerText = 'Añadir';
+            document.getElementById('manual-note-input').value = '';
+            
+            selectColorForModal(defaultColor);
+            openModal('add-note-modal');
+            setTimeout(() => document.getElementById('manual-note-input').focus(), 100);
+        }
+
+        // Abrir modal en Modo EDITAR
+        function editPostIt(editBtn) {
+            const postIt = editBtn.closest('.post-it');
+            editingPostIt = postIt; // Referenciar la nota que vamos a editar
+            currentTargetBlock = null;
+            
+            document.getElementById('modal-title').innerText = 'Editar Idea';
+            document.getElementById('submit-btn').innerText = 'Guardar Cambios';
+            
+            const currentText = postIt.dataset.rawText || '';
+            const currentColor = postIt.dataset.color || 'bg-yellow-200';
+            
+            document.getElementById('manual-note-input').value = currentText;
+            selectColorForModal(currentColor);
+            
+            openModal('add-note-modal');
+            setTimeout(() => document.getElementById('manual-note-input').focus(), 100);
+        }
+
+        // Enviar formulario del Modal (Crear o Guardar Cambios)
+        function submitManualNote() {
+            const text = document.getElementById('manual-note-input').value.trim();
+            if (!text) {
+                showMsg('Error', 'La nota no puede estar vacía.');
+                return;
+            }
+
+            if (editingPostIt) {
+                editingPostIt.dataset.rawText = text;
+                editingPostIt.dataset.color = selectedColor;
+                editingPostIt.className = `post-it ${selectedColor} relative group`;
+                
+                const formattedText = text.replace(/\n/g, '<br>');
+                editingPostIt.querySelector('.post-it-content').innerHTML = formattedText;
+            } else {
+                createPostIt(currentTargetBlock, text, selectedColor);
+            }
+
+            closeModal('add-note-modal');
+        }
+
+        // Crear elemento DOM del post-it (100% Arrastrable)
+        function createPostIt(blockId, text, colorClass = 'bg-yellow-200') {
+            const container = document.querySelector(`#block-${blockId} .notes-container`);
+            if(!container) return;
+
+            const postItId = 'note-' + Date.now() + Math.floor(Math.random() * 100);
+            const postIt = document.createElement('div');
+            
+            postIt.id = postItId;
+            postIt.draggable = true;
+            postIt.addEventListener('dragstart', handleDragStart);
+            postIt.className = `post-it ${colorClass} relative group`;
+            postIt.dataset.rawText = text;
+            postIt.dataset.color = colorClass;
+
+            const formattedText = text.replace(/\n/g, '<br>');
+
+            postIt.innerHTML = `
+                <div class="post-it-content pr-6 font-semibold">${formattedText}</div>
+                <div class="absolute top-1 right-1 flex gap-[2px] opacity-0 group-hover:opacity-100 transition-opacity bg-white/40 backdrop-blur-sm rounded px-1 py-0.5 no-print">
+                    <i class="fas fa-pencil-alt text-slate-600 hover:text-indigo-700 cursor-pointer text-[11px] p-1" onclick="editPostIt(this)" title="Editar nota"></i>
+                    <i class="fas fa-times text-slate-600 hover:text-red-600 cursor-pointer text-[11px] p-1" onclick="this.closest('.post-it').remove()" title="Eliminar nota"></i>
+                </div>
+            `;
+            container.appendChild(postIt);
+        }
+
+        // EXPORTACIÓN A PDF DINÁMICA Y CENTRADA (1 SOLA HOJA)
+        function exportToPDF() {
+            const canvas = document.getElementById('pdf-canvas');
+            canvas.classList.add('exporting');
+
+            setTimeout(() => {
+                let width = canvas.offsetWidth;
+                let height = canvas.offsetHeight;
+
+                if (!width || width < 300) width = 1150;
+                if (!height || height < 300) height = 800;
+
+                const opt = {
+                    margin:       0,
+                    filename:     'Propuesta_de_Valor_WonkUp.pdf',
+                    image:        { type: 'jpeg', quality: 0.98 },
+                    html2canvas:  { scale: 2, useCORS: true, logging: false },
+                    jsPDF:        { unit: 'px', format: [width, height], orientation: 'landscape', hotfixes: ['px_scaling'] }
+                };
+
+                html2pdf().set(opt).from(canvas).save().then(() => {
+                    canvas.classList.remove('exporting');
+                }).catch(err => {
+                    console.error("Error al exportar PDF:", err);
+                    canvas.classList.remove('exporting');
+                    showMsg("Error", "No se pudo generar el PDF en este navegador. Por favor, vuelve a intentarlo.");
+                });
+            }, 100);
+        }
+        
+        // Cargar notas demostrativas al iniciar la web con colores de WonkUp
+        window.onload = function() {
+            setTimeout(() => {
+                createPostIt('productos', 'Aplicación web interactiva de simulación financiera para colegios.', 'bg-blue-200');
+                createPostIt('creadores', 'Fácil comprensión de conceptos de negocios complejos mediante el juego.', 'bg-blue-200');
+                createPostIt('aliviadores', 'Evita el aburrimiento tradicional mediante dinámicas gamificadas.', 'bg-blue-200');
+                
+                createPostIt('trabajos', 'Aprender finanzas y simular la creación de empresas en clase.', 'bg-yellow-200');
+                createPostIt('alegrias', 'Ganar premios internos de la escuela y sentirse un verdadero fundador.', 'bg-yellow-200');
+                createPostIt('dolores', 'Dificultad extrema para entender fórmulas de contabilidad tradicionales.', 'bg-yellow-200');
+            }, 300);
+        };
+    </script>
+</body>
+</html>
